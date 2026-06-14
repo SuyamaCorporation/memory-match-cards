@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>メモリーマッチ - 神経衰弱</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .card { aspect-ratio: 1/1; transition: transform 0.3s; transform-style: preserve-3d; cursor: pointer; }
+  .card.flipped, .card.matched { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; display: flex; align-items: center; justify-content: center; border-radius: 8px; }
+  .back { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; font-weight: bold; font-size: 1.5rem; }
+  .front { background: #fff; transform: rotateY(180deg); border: 2px solid #4f46e5; }
+  .matched .front { background: #d1fae5; border-color: #10b981; }
+  .card:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+</style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4">
+<main class="max-w-4xl mx-auto">
+  <h1 class="text-2xl md:text-3xl font-bold text-center mb-4">メモリーマッチ（神経衰弱）</h1>
+
+  <div class="bg-white rounded-lg shadow p-4 mb-4">
+    <div class="flex flex-wrap gap-2 items-center justify-center mb-3">
+      <label class="text-sm">難易度:</label>
+      <select id="mode" class="border rounded px-2 py-1 text-sm">
+        <option value="4">4x4（8ペア）</option>
+        <option value="6">6x6（18ペア）</option>
+      </select>
+      <button id="newGame" class="bg-indigo-600 text-white px-3 py-1 rounded text-sm hover:bg-indigo-700">新しいゲーム</button>
+      <label class="text-sm flex items-center gap-1"><input type="checkbox" id="sound" checked> 音</label>
+    </div>
+    <div class="flex justify-around text-center text-sm md:text-base">
+      <div>時間: <span id="timer" class="font-mono font-bold">0</span>秒</div>
+      <div>手数: <span id="moves" class="font-mono font-bold">0</span></div>
+      <div>ペア: <span id="pairs" class="font-mono font-bold">0</span>/<span id="totalPairs">8</span></div>
+    </div>
+  </div>
+
+  <div id="board" class="grid gap-2 mb-4 max-w-md md:max-w-2xl mx-auto" role="grid" aria-label="カードボード"></div>
+
+  <div class="bg-white rounded-lg shadow p-4">
+    <h2 class="font-bold mb-2">ランキング上位10件</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="border-b">
+          <tr><th class="text-left p-1">順位</th><th class="text-left p-1">モード</th><th class="text-left p-1">時間</th><th class="text-left p-1">手数</th><th class="text-left p-1">日付</th></tr>
+        </thead>
+        <tbody id="ranking"></tbody>
+      </table>
+    </div>
+    <button id="clearRanking" class="text-xs text-red-600 mt-2 hover:underline">記録をクリア</button>
+  </div>
+
+  <p class="text-xs text-gray-500 text-center mt-4">グラフィックは独自簡略・公知幾何 / 商標ゼロ / 外部送信ゼロ</p>
+</main>
+
+<script>
+'use strict';
+
+const SVGS = {
+  circle: '<svg viewBox="0 0 50 50" width="60%" height="60%"><circle cx="25" cy="25" r="20" fill="#ef4444"/></svg>',
+  triangle: '<svg viewBox="0 0 50 50" width="60%" height="60%"><polygon points="25,5 45,45 5,45" fill="#f59e0b"/></svg>',
+  square: '<svg viewBox="0 0 50 50" width="60%" height="60%"><rect x="7" y="7" width="36" height="36" fill="#3b82f6"/></svg>',
+  star: '<svg viewBox="0 0 50 50" width="60%" height="60%"><polygon points="25,4 31,19 47,19 34,28 39,44 25,35 11,44 16,28 3,19 19,19" fill="#eab308"/></svg>',
+  heart: '<svg viewBox="0 0 50 50" width="60%" height="60%"><path d="M25,43 C5,28 8,10 18,10 C22,10 25,13 25,17 C25,13 28,10 32,10 C42,10 45,28 25,43Z" fill="#ec4899"/></svg>',
+  moon: '<svg viewBox="0 0 50 50" width="60%" height="60%"><path d="M35,25 A15,15 0 1,1 20,10 A12,12 0 1,0 35,25Z" fill="#64748b"/></svg>',
+  sun: '<svg viewBox="0 0 50 50" width="60%" height="60%"><circle cx="25" cy="25" r="10" fill="#f97316"/><g stroke="#f97316" stroke-width="3"><line x1="25" y1="3" x2="25" y2="10"/><line x1="25" y1="40" x2="25" y2="47"/><line x1="3" y1="25" x2="10" y2="25"/><line x1="40" y1="25" x2="47" y2="25"/><line x1="9" y1="9" x2="14" y2="14"/><line x1="36" y1="36" x2="41" y2="41"/><line x1="41" y1="9" x2="36" y2="14"/><line x1="14" y1="36" x2="9" y2="41"/></g></svg>',
+  snow: '<svg viewBox="0 0 50 50" width="60%" height="60%"><g stroke="#0ea5e9" stroke-width="2" stroke-linecap="round"><line x1="25" y1="5" x2="25" y2="45"/><line x1="5" y1="25" x2="45" y2="25"/><line x1="11" y1="11" x2="39" y2="39"/><line x1="39" y1="11" x2="11" y2="39"/></g></svg>',
+  bolt: '<svg viewBox="0 0 50 50" width="60%" height="60%"><polygon points="28,3 12,28 22,28 18,47 38,22 28,22" fill="#facc15" stroke="#a16207" stroke-width="1"/></svg>',
+  leaf: '<svg viewBox="0 0 50 50" width="60%" height="60%"><path d="M10,40 Q10,10 40,10 Q40,40 10,40Z" fill="#22c55e"/><line x1="10" y1="40" x2="40" y2="10" stroke="#15803d" stroke-width="1.5"/></svg>',
+  flower: '<svg viewBox="0 0 50 50" width="60%" height="60%"><g fill="#f472b6"><circle cx="25" cy="12" r="7"/><circle cx="25" cy="38" r="7"/><circle cx="12" cy="25" r="7"/><circle cx="38" cy="25" r="7"/></g><circle cx="25" cy="25" r="6" fill="#fbbf24"/></svg>',
+  fish: '<svg viewBox="0 0 50 50" width="60%" height="60%"><ellipse cx="22" cy="25" rx="14" ry="8" fill="#06b6d4"/><polygon points="38,25 48,18 48,32" fill="#06b6d4"/><circle cx="16" cy="23" r="1.5" fill="#000"/></svg>',
+  bird: '<svg viewBox="0 0 50 50" width="60%" height="60%"><path d="M10,30 Q15,15 25,18 Q35,15 40,25 Q35,35 25,32 Q15,35 10,30Z" fill="#a855f7"/><circle cx="32" cy="22" r="1.5" fill="#000"/></svg>',
+  car: '<svg viewBox="0 0 50 50" width="60%" height="60%"><rect x="6" y="22" width="38" height="12" rx="2" fill="#dc2626"/><path d="M12,22 L17,14 L33,14 L38,22Z" fill="#dc2626"/><circle cx="14" cy="36" r="4" fill="#1f2937"/><circle cx="36" cy="36" r="4" fill="#1f2937"/></svg>',
+  house: '<svg viewBox="0 0 50 50" width="60%" height="60%"><polygon points="25,8 45,25 5,25" fill="#dc2626"/><rect x="10" y="25" width="30" height="20" fill="#fbbf24"/><rect x="21" y="32" width="8" height="13" fill="#7c2d12"/></svg>',
+  tree: '<svg viewBox="0 0 50 50" width="60%" height="60%"><polygon points="25,5 38,22 30,22 42,38 8,38 20,22 12,22" fill="#15803d"/><rect x="22" y="38" width="6" height="8" fill="#7c2d12"/></svg>',
+  rainbow: '<svg viewBox="0 0 50 50" width="60%" height="60%"><path d="M5,40 A20,20 0 0,1 45,40" stroke="#ef4444" stroke-width="3" fill="none"/><path d="M9,40 A16,16 0 0,1 41,40" stroke="#f59e0b" stroke-width="3" fill="none"/><path d="M13,40 A12,12 0 0,1 37,40" stroke="#eab308" stroke-width="3" fill="none"/><path d="M17,40 A8,8 0 0,1 33,40" stroke="#22c55e" stroke-width="3" fill="none"/><path d="M21,40 A4,4 0 0,1 29,40" stroke="#3b82f6" stroke-width="3" fill="none"/></svg>',
+  cloud: '<svg viewBox="0 0 50 50" width="60%" height="60%"><ellipse cx="18" cy="30" rx="10" ry="7" fill="#cbd5e1"/><ellipse cx="30" cy="26" rx="12" ry="9" fill="#cbd5e1"/><ellipse cx="36" cy="32" rx="8" ry="6" fill="#cbd5e1"/></svg>'
+};
+const SYMBOLS = Object.keys(SVGS);
+
+let state = {
+  size: 4, cards: [], flipped: [], moves: 0, matched: 0, totalPairs: 8,
+  startTime: 0, timer: 0, timerId: null, locked: false, soundOn: true
+};
+
+const $ = id => document.getElementById(id);
+
+// Audio
+let audioCtx = null;
+function beep(freq, dur, type = 'sine') {
+  if (!state.soundOn) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination);
+    o.frequency.value = freq; o.type = type;
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
+const soundMatch = () => { beep(880, 0.1); setTimeout(() => beep(1320, 0.15), 100); };
+const soundMiss = () => beep(220, 0.2, 'square');
+const soundWin = () => { beep(523, 0.1); setTimeout(() => beep(659, 0.1), 100); setTimeout(() => beep(784, 0.2), 200); };
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function newGame() {
+  state.size = parseInt($('mode').value);
+  state.totalPairs = (state.size * state.size) / 2;
+  const pool = SYMBOLS.slice(0, state.totalPairs);
+  state.cards = shuffle([...pool, ...pool]);
+  state.flipped = []; state.moves = 0; state.matched = 0;
+  state.startTime = Date.now(); state.timer = 0; state.locked = false;
+  if (state.timerId) clearInterval(state.timerId);
+  state.timerId = setInterval(() => {
+    state.timer = Math.floor((Date.now() - state.startTime) / 1000);
+    $('timer').textContent = state.timer;
+  }, 200);
+  render();
+  $('moves').textContent = 0; $('pairs').textContent = 0; $('totalPairs').textContent = state.totalPairs;
+}
+
+function render() {
+  const board = $('board');
+  board.style.gridTemplateColumns = `repeat(${state.size}, minmax(0,1fr))`;
+  board.innerHTML = '';
+  state.cards.forEach((sym, idx) => {
+    const card = document.createElement('button');
+    card.className = 'card relative';
+    card.setAttribute('role', 'gridcell');
+    card.setAttribute('aria-label', `カード ${idx + 1}`);
+    card.dataset.idx = idx;
+    card.dataset.sym = sym;
+    card.innerHTML = `<div class="face back">?</div><div class="face front">${SVGS[sym]}</div>`;
+    card.addEventListener('click', () => flip(idx));
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(idx); } });
+    board.appendChild(card);
+  });
+}
+
+function flip(idx) {
+  if (state.locked) return;
+  const cardEl = document.querySelector(`[data-idx="${idx}"]`);
+  if (!cardEl || cardEl.classList.contains('flipped') || cardEl.classList.contains('matched')) return;
+  cardEl.classList.add('flipped');
+  state.flipped.push(idx);
+  if (state.flipped.length === 2) {
+    state.moves++;
+    $('moves').textContent = state.moves;
+    const [a, b] = state.flipped;
+    if (state.cards[a] === state.cards[b]) {
+      state.matched++;
+      $('pairs').textContent = state.matched;
+      soundMatch();
+      document.querySelector(`[data-idx="${a}"]`).classList.add('matched');
+      document.querySelector(`[data-idx="${b}"]`).classList.add('matched');
+      state.flipped = [];
+      if (state.matched === state.totalPairs) finish();
+    } else {
+      state.locked = true;
+      soundMiss();
+      setTimeout(() => {
+        document.querySelector(`[data-idx="${a}"]`).classList.remove('flipped');
+        document.querySelector(`[data-idx="${b}"]`).classList.remove('flipped');
+        state.flipped = []; state.locked = false;
+      }, 2000);
+    }
+  }
+}
+
+function finish() {
+  clearInterval(state.timerId);
+  soundWin();
+  const record = { mode: `${state.size}x${state.size}`, time: state.timer, moves: state.moves, date: new Date().toISOString().slice(0, 10) };
+  saveRecord(record);
+  setTimeout(() => alert(`クリア！ 時間 ${state.timer}秒・手数 ${state.moves}`), 300);
+}
+
+function saveRecord(r) {
+  const key = 'memMatch.records';
+  let recs = [];
+  try { recs = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
+  recs.push(r);
+  recs.sort((a, b) => a.time - b.time);
+  recs = recs.slice(0, 30);
+  localStorage.setItem(key, JSON.stringify(recs));
+  renderRanking();
+}
+
+function renderRanking() {
+  let recs = [];
+  try { recs = JSON.parse(localStorage.getItem('memMatch.records') || '[]'); } catch (e) {}
+  const tb = $('ranking');
+  tb.innerHTML = recs.slice(0, 10).map((r, i) =>
+    `<tr class="border-b"><td class="p-1">${i + 1}</td><td class="p-1">${r.mode}</td><td class="p-1">${r.time}秒</td><td class="p-1">${r.moves}</td><td class="p-1">${r.date}</td></tr>`
+  ).join('') || '<tr><td colspan="5" class="p-2 text-center text-gray-400">記録なし</td></tr>';
+}
+
+$('newGame').addEventListener('click', newGame);
+$('mode').addEventListener('change', newGame);
+$('sound').addEventListener('change', e => state.soundOn = e.target.checked);
+$('clearRanking').addEventListener('click', () => {
+  if (confirm('記録を全て削除しますか？')) { localStorage.removeItem('memMatch.records'); renderRanking(); }
+});
+
+renderRanking();
+newGame();
+</script>
+</body>
+</html>
